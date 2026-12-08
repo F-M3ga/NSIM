@@ -19,3 +19,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+Third-party parts
+
+This license covers the NBCPP code, presets and documentation made for this
+project. These parts belong to their own authors and keep their own terms:
+
+- CommonLibSSE-NG (Ryan McKenzie, powerof3, CharmedBaryon and contributors) - MIT
+- spdlog (Gabi Melman) and fmt (Victor Zverovich) - MIT
+- CBPCApi.h - API header of CBPC by Shizof
+- SKSEMenuFramework.h - API header of SKSE Menu Framework by Thiago099
