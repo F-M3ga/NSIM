@@ -62,6 +62,7 @@ namespace NSIM
 		std::uint32_t armoSlots{ 0 };  // bit 0 = slot 30
 		std::uint32_t armaSlots{ 0 };
 		std::string model;             // third person model for the actor's sex (as stored, below meshes\)
+		bool weightSlider{ false };    // ARMA "weight slider enabled" for this sex: the game blends model_0 and model_1
 		bool raceOk{ true };
 		Rec skinTexture;               // NAM0/NAM1 skin texture set
 		Textures skinTextures;
@@ -113,6 +114,7 @@ namespace NSIM
 		std::string name;
 		std::uint32_t refId{ 0 };
 		bool isPlayer{ false };
+		bool unique{ false };
 		bool female{ false };
 		float weight{ 0 };  // 0..100
 		float height{ 1 };
@@ -157,6 +159,10 @@ namespace NSIM
 		std::vector<std::string> notes;
 
 		const Piece* SkinPiece(int a_slot) const;
-		bool HasNode(const std::string& a_name) const { return nodes.contains(Lower(a_name)); }
+		bool HasNode(const std::string& a_name) const { return nodes.contains(NodeKey(a_name)); }
+		// Node name as NSIM compares it: lower case; Faster HDT-SMP renames the bones an outfit brings
+		// ("hdtSSEPhysics_AutoRename_Armor_00000002 Bunny_Bone01") - those count under their own name.
+		static std::string NodeKey(const std::string& a_name);
+		void AddNode(const std::string& a_name);
 	};
 }

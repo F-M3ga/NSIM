@@ -64,6 +64,24 @@ namespace NSIM
 		return out.empty() ? std::string("none") : Join(out);
 	}
 
+	std::string Snapshot::NodeKey(const std::string& a_name)
+	{
+		auto l = Lower(Trim(a_name));
+		if (l.starts_with("hdtssephysics_autorename_")) {
+			if (const auto sp = l.find(' '); sp != std::string::npos) {
+				l = Trim(l.substr(sp + 1));
+			}
+		}
+		return l;
+	}
+
+	void Snapshot::AddNode(const std::string& a_name)
+	{
+		if (!a_name.empty()) {
+			nodes.insert(NodeKey(a_name));
+		}
+	}
+
 	const Piece* Snapshot::SkinPiece(int a_slot) const
 	{
 		for (auto& p : pieces) {
@@ -133,7 +151,7 @@ namespace NSIM
 			const char* family;
 		};
 		static const K keys[] = {
-			{ "3ba", "3BA" }, { "bhunp", "BHUNP" }, { "himbo", "HIMBO" }, { "tng", "TNG" }, { "schlong", "SOS" }, { "sos", "SOS" },
+			{ "3ba", "3BA" }, { "bhunp", "BHUNP" }, { "himbo", "HIMBO" }, { "tng", "TNG" }, { "schlong", "SOS" },
 			{ "cbbe", "CBBE" }, { "uunp", "UNP" }, { "unp", "UNP" },
 		};
 		for (auto& k : keys) {
@@ -155,6 +173,21 @@ namespace NSIM
 			return breast01 ? "CBBE" : "";
 		}
 		return {};
+	}
+
+	// body types whose meshes fit together (3BA is a CBBE body, BHUNP / UUNP are UNP bodies)
+	std::string BodyGroup(const std::string& a_family)
+	{
+		if (a_family == "CBBE" || a_family == "3BA") {
+			return "CBBE";
+		}
+		if (a_family == "UNP" || a_family == "BHUNP") {
+			return "UNP";
+		}
+		if (a_family == "SOS" || a_family == "TNG") {
+			return "SOS";
+		}
+		return a_family;
 	}
 
 	std::string AssetKind(const std::string& a_path)
@@ -226,6 +259,36 @@ namespace NSIM
 			return !o.mod.empty() ? o.mod : o.loose ? "Data folder" : o.archive;
 		}
 
+		// "NPC R Thigh [LThg]" -> the two names it was probably meant to be ("NPC R Thigh [RThg]", "NPC L Thigh [LThg]")
+		std::vector<std::string> SwappedSide(const std::string& a_name)
+		{
+			const auto open = a_name.find('[');
+			if (open == std::string::npos || open + 1 >= a_name.size()) {
+				return {};
+			}
+			const char code = a_name[open + 1];
+			if (code != 'L' && code != 'R') {
+				return {};
+			}
+			const auto head = a_name.substr(0, open);
+			std::size_t side = std::string::npos;
+			for (std::size_t i = 0; i < head.size(); ++i) {
+				const char ch = head[i];
+				if ((ch == 'L' || ch == 'R') && (i == 0 || head[i - 1] == ' ') && (i + 1 >= head.size() || head[i + 1] == ' ')) {
+					side = i;
+					break;
+				}
+			}
+			if (side == std::string::npos || head[side] == code) {
+				return {};
+			}
+			auto a = a_name;
+			a[open + 1] = head[side];  // bracket follows the name
+			auto b = a_name;
+			b[side] = code;  // name follows the bracket
+			return { a, b };
+		}
+
 		void Add(Node& a_node, const char* a_rule, Sev a_sev, std::string a_text, std::string a_fix = {})
 		{
 			a_node.findings.push_back({ a_rule, a_sev, std::move(a_text), std::move(a_fix), {} });
@@ -244,6 +307,7 @@ namespace NSIM
 			// every file lookup also lands in the asset list, with the part that uses it
 			std::string where;
 			std::map<std::string, Asset> assets;
+			std::set<std::string> noMipsReported;  // T5 once per texture file
 
 			Origin Org(const std::string& a_path)
 			{
@@ -405,20 +469,21 @@ namespace NSIM
 					const auto key = std::format("{} {}", a_shape, TextureSlotName(i));
 					const auto o = FileLine(a_node, key, WithRoot(a_tex[i], "textures"), i >= 2);
 					if (!o.exists) {
-						Missing(a_node, o, "T1", i <= 1 ? Sev::Error : Sev::Warn, std::format("Texture ({}) of '{}'", TextureSlotName(i), a_shape),
-							i == 0 ? a_seeMissing : i == 1 ? "Lighting looks flat or wrong." : "Part of the look (shine / glow / skin) is missing.");
+						// diffuse missing = purple; a missing normal map gives flat lighting; the other slots fall back to defaults
+						Missing(a_node, o, "T1", i == 0 ? Sev::Error : i == 1 ? Sev::Warn : Sev::Info, std::format("Texture ({}) of '{}'", TextureSlotName(i), a_shape),
+							i == 0 ? a_seeMissing : i == 1 ? "Lighting looks flat (no surface detail)." : "That extra layer (shine / glow / subsurface) is skipped by the game.");
 						continue;
 					}
 					if (i <= 1) {
 						auto info = DdsOf(a_tex[i]);
 						if (info.Ok()) {
 							a_node.lines.push_back({ key + " format", info.Describe(), true, Sev::Ok });
-							if (info.mips <= 1 && std::max(info.width, info.height) >= 256) {
-								Add(a_node, "T5", Sev::Warn, std::format("'{}' ({}) has no mipmaps: it shimmers / looks noisy at a distance and can cost VRAM.", FileNameOf(o.path), TextureSlotName(i)),
+							if (info.mips <= 1 && std::max(info.width, info.height) >= 256 && noMipsReported.insert(o.path).second) {
+								Add(a_node, "T5", Sev::Warn, std::format("'{}' ({}) has no mipmaps: it shimmers / looks grainy at a distance and renders slower.", FileNameOf(o.path), TextureSlotName(i)),
 									"Re-save the texture with mipmaps (for example with Cathedral Assets Optimizer).");
 							}
 						} else if (opt.readTextures) {
-							Add(a_node, "T1", Sev::Warn, std::format("'{}' could not be read: {}.", FileNameOf(o.path), info.error), "Re-download / reinstall the mod that supplies it.");
+							Add(a_node, "T1", Sev::Info, std::format("NSIM could not read '{}': {}. The game may still load it; if this part looks wrong, reinstall the mod that supplies it.", FileNameOf(o.path), info.error));
 						}
 						(i == 0 ? r.diffuse : r.normal) = o;
 						(i == 0 ? r.diffuseInfo : r.normalInfo) = info;
@@ -427,10 +492,10 @@ namespace NSIM
 				// normal map type against the shader flag
 				if (a_checkFlag && !Trim(a_tex[1]).empty()) {
 					if (a_hasMsnFlag && IsTangentNormalName(a_tex[1])) {
-						Add(a_node, "T2", Sev::Error, std::format("'{}' uses model-space lighting, but its normal map '{}' looks like a tangent-space map (_n). The skin looks blotchy or lit from the wrong side.", a_shape, FileNameOf(a_tex[1])),
+						Add(a_node, "T2", Sev::Warn, std::format("'{}' uses model-space lighting, but its normal map is named like a tangent-space map ('{}', _n). If the skin looks blotchy or lit from the wrong side, this is the cause.", a_shape, FileNameOf(a_tex[1])),
 							"Use the body/skin textures made for this mesh (an _msn normal map), or a mesh made for tangent-space normals.");
 					} else if (!a_hasMsnFlag && IsMsnName(a_tex[1])) {
-						Add(a_node, "T2", Sev::Error, std::format("'{}' uses tangent-space lighting, but its normal map '{}' is a model-space (_msn) map. Lighting looks wrong (dark patches, wrong shine).", a_shape, FileNameOf(a_tex[1])),
+						Add(a_node, "T2", Sev::Warn, std::format("'{}' uses tangent-space lighting, but its normal map is named like a model-space map ('{}', _msn). If the lighting looks wrong (dark patches, wrong shine), this is the cause.", a_shape, FileNameOf(a_tex[1])),
 							"The mesh and the texture do not belong together - use matching mesh and texture mods.");
 					}
 				}
@@ -455,7 +520,10 @@ namespace NSIM
 			}
 
 			// ---- one mesh of a piece: exists, _0/_1, read nif, compare loaded shapes, bones, SMP
-			const Nif::File* Mesh(Node& a_node, const std::string& a_model, const std::vector<LiveShape>& a_live, const char* a_seeMissing, bool a_weighted = true)
+			// a_weighted: body / armor mesh (false for head parts). a_weightSlider: the addon blends _0 and _1.
+			// a_runtimeDiffuse: diffuse paths the records swap in at runtime (skin texture set, alternate textures).
+			const Nif::File* Mesh(Node& a_node, const std::string& a_model, const std::vector<LiveShape>& a_live, const char* a_seeMissing, bool a_weighted = true,
+				bool a_weightSlider = false, const std::set<std::string>& a_runtimeDiffuse = {})
 			{
 				if (Trim(a_model).empty()) {
 					return nullptr;
@@ -469,18 +537,18 @@ namespace NSIM
 				a_node.source = o.Short();
 				// weight variants
 				bool high = false;
-				const auto other = a_weighted ? OtherWeight(path, &high) : std::string{};
+				const auto other = a_weighted && a_weightSlider ? OtherWeight(path, &high) : std::string{};
 				const Nif::File* otherNif = nullptr;
 				if (!other.empty()) {
 					const auto oo = FileLine(a_node, high ? "Mesh (weight 0)" : "Mesh (weight 100)", other, true);
 					if (!oo.exists) {
-						Missing(a_node, oo, "W1", Sev::Error, std::string("The other weight version (") + (high ? "_0" : "_1") + ")",
-							"NPCs with a different weight than 0/100 get a stretched, exploded or invisible mesh.");
+						Missing(a_node, oo, "W1", Sev::Warn, std::string("The other weight version (") + (high ? "_0" : "_1") + ")",
+							"The weight slider is on for this addon, so characters whose weight is not " + std::string(high ? "100" : "0") +
+								" can show this part wrong: no weight change, gaps at neck / wrists, or not shown at all.");
 					} else {
 						otherNif = NifOf(other);
 						if (SourceKey(o) != SourceKey(oo)) {
-							Add(a_node, "W1", Sev::Warn, std::format("_0 and _1 come from different mods ('{}' and '{}'). Between weight 0 and 100 the mesh can look broken.", SourceKey(high ? oo : o), SourceKey(high ? o : oo)),
-								"Let one mod (or one BodySlide output) win both files.");
+							Add(a_node, "W1", Sev::Info, std::format("_0 and _1 come from different mods ('{}' and '{}'). Fine if they were built together (a check of the shapes below finds real mismatches).", SourceKey(high ? oo : o), SourceKey(high ? o : oo)));
 						}
 					}
 				}
@@ -497,21 +565,35 @@ namespace NSIM
 					for (auto& sh : nif->shapes) {
 						skinned |= sh.skinned;
 					}
-					Add(a_node, "M1", skinned && a_weighted ? Sev::Error : Sev::Warn,
-						std::format("'{}' is an old Skyrim (LE) mesh that was not converted for SE.{}", FileNameOf(path), skinned ? " Skinned LE meshes are invisible or crash the game." : ""),
+					Add(a_node, "M1", a_weighted ? Sev::Warn : Sev::Info,
+						std::format("'{}' is an old Skyrim (LE) mesh that was not converted for SE.{} If it shows fine in game, you can ignore this.", FileNameOf(path),
+							skinned ? " LE meshes can be invisible, look broken or crash the game in SE." : ""),
 						"Convert it with Cathedral Assets Optimizer, or use the SE version of the mod.");
 				}
 				Info(a_node, "Mesh content", std::format("{} shape(s), {} vertices{}", nif->shapes.size(), nif->TotalVertices(), nif->BodyTri().empty() ? "" : ", built with BodySlide morphs"), true);
 				// _0 / _1 vertex counts
 				if (otherNif && otherNif->error.empty()) {
+					std::vector<std::string> onlyOne, differ;
 					for (auto& sh : nif->shapes) {
 						auto o2 = otherNif->FindShape(sh.name);
 						if (!o2) {
-							Add(a_node, "W2", Sev::Error, std::format("Shape '{}' exists in one weight version but not in the other.", sh.name), "Rebuild the mesh (BodySlide) so _0 and _1 match.");
+							onlyOne.push_back(sh.name);
 						} else if (o2->vertices != sh.vertices && sh.vertices > 0 && o2->vertices > 0) {
-							Add(a_node, "W2", Sev::Error, std::format("Shape '{}' has {} vertices in one weight version and {} in the other: the mesh explodes or stretches between weight 0 and 100.", sh.name, sh.vertices, o2->vertices),
-								"Rebuild both with BodySlide, or use _0 and _1 from the same mod.");
+							differ.push_back(std::format("{} ({} vs {})", sh.name, sh.vertices, o2->vertices));
 						}
+					}
+					for (auto& sh : otherNif->shapes) {
+						if (!nif->FindShape(sh.name)) {
+							onlyOne.push_back(sh.name);
+						}
+					}
+					if (!differ.empty()) {
+						Add(a_node, "W2", Sev::Error, std::format("_0 and _1 have a different vertex count in shape(s) {}: the mesh explodes or stretches at weights between 0 and 100.", Join(differ)),
+							"Rebuild both with BodySlide, or use _0 and _1 from the same mod.");
+					}
+					if (!onlyOne.empty()) {
+						Add(a_node, "W2", Sev::Error, std::format("Shape(s) {} exist in only one of _0 / _1: those parts are missing or broken at some weights.", Join(onlyOne)),
+							"Rebuild the mesh (BodySlide) so _0 and _1 match.");
 					}
 				}
 				// bones against the actor's skeleton
@@ -527,7 +609,7 @@ namespace NSIM
 				if (!a_weighted) {
 					std::erase_if(missingBones, [&](const std::string& b) { return nif->HasNode(b); });
 				}
-				if (!missingBones.empty() && !s.nodes.empty()) {
+				if (!missingBones.empty() && !s.nodes.empty() && (!a_weighted || !a_live.empty())) {
 					std::vector<std::string> show(missingBones.begin(), missingBones.begin() + std::min<std::size_t>(missingBones.size(), 6));
 					Add(a_node, "K1", a_weighted ? Sev::Error : Sev::Info,
 						std::format("{} bone(s) this mesh needs are not in the character's skeleton ({}{}). Those parts stretch to the floor / centre, or their physics and collision do nothing.",
@@ -535,7 +617,7 @@ namespace NSIM
 						"Install / let win XP32 Maximum Skeleton (XPMSSE) or the skeleton the mesh was made for.");
 				}
 				// loaded vs file
-				if (!a_live.empty()) {
+				if (!a_live.empty() && a_weighted) {  // head parts: FaceGen / RaceMenu rebuild the face shapes, a difference is normal
 					for (auto& ls : a_live) {
 						if (IStartsWith(ls.name, "[ovl") || IStartsWith(ls.name, "[sovl")) {
 							continue;
@@ -549,8 +631,10 @@ namespace NSIM
 						}
 						const auto liveDiffuse = NormPath(WithRoot(ls.textures[0], "textures"));
 						const auto fileDiffuse = NormPath(WithRoot(ds->shader.textures[0], "textures"));
-						if (!liveDiffuse.empty() && !fileDiffuse.empty() && liveDiffuse != fileDiffuse) {
-							Add(a_node, "N1", Sev::Info, std::format("'{}' shows '{}' instead of the file's '{}' - changed at runtime (skin texture set, RaceMenu / NiOverride or another mod).", ls.name, FileNameOf(liveDiffuse), FileNameOf(fileDiffuse)));
+						if (!liveDiffuse.empty() && !fileDiffuse.empty() && liveDiffuse != fileDiffuse && !a_runtimeDiffuse.contains(liveDiffuse)) {
+							const bool sameName = FileNameOf(liveDiffuse) == FileNameOf(fileDiffuse);
+							Add(a_node, "N1", Sev::Info, std::format("'{}' shows '{}' instead of the file's '{}' - changed at runtime (RaceMenu / NiOverride, a texture swap or another mod).", ls.name,
+															  sameName ? liveDiffuse : FileNameOf(liveDiffuse), sameName ? fileDiffuse : FileNameOf(fileDiffuse)));
 						}
 					}
 				}
@@ -567,13 +651,19 @@ namespace NSIM
 				if (xmlPath.empty()) {
 					return;
 				}
-				const auto o = FileLine(a_node, "SMP physics xml", NormPath(xmlPath));
+				auto xmlRel = NormPath(xmlPath);
+				if (!xmlRel.starts_with("skse\\")) {  // absolute path in the nif: FSMP reads it below Data
+					if (const auto at = xmlRel.find("\\skse\\"); at != std::string::npos) {
+						xmlRel = xmlRel.substr(at + 1);
+					}
+				}
+				const auto o = FileLine(a_node, "SMP physics xml", xmlRel);
 				if (!o.exists) {
 					Missing(a_node, o, "P1", Sev::Error, "The SMP physics file this mesh calls", "That part has no physics (hangs stiff) and FSMP logs an error.");
 					return;
 				}
 				if (!s.smpLoaded) {
-					Add(a_node, "P4", Sev::Error, "This mesh has SMP physics, but Faster HDT-SMP (hdtSMP64.dll) is not loaded - the physics do nothing.", "Install / enable Faster HDT-SMP for your game version.");
+					Add(a_node, "P4", Sev::Warn, "This mesh has SMP physics, but Faster HDT-SMP is not loaded - that part does not move.", "Install / enable Faster HDT-SMP for your game version (or use the non-SMP version of the mesh).");
 				}
 				if (!a_meshSource.empty() && SourceKey(o) != a_meshSource) {
 					Add(a_node, "P1", Sev::Info, std::format("The mesh comes from '{}' but its physics xml from '{}'. Fine when one is a patch; otherwise the physics may not fit this mesh.", a_meshSource, SourceKey(o)));
@@ -583,23 +673,40 @@ namespace NSIM
 				if (!f.Read(o.path, b, err, 8u << 20)) {
 					return;
 				}
-				const auto xml = Phys::ReadSmpXml(std::string(b.begin(), b.end()));
+				const auto xml = Phys::ReadSmpXml(Phys::TextFromBytes(b));
 				if (!xml.error.empty()) {
 					Add(a_node, "P1", Sev::Error, "The physics xml is not a valid SMP file: " + xml.error, "Reinstall the mod that supplies it.");
 					return;
 				}
-				Info(a_node, "SMP bones", std::format("{} bones, {} collision shapes", xml.bones.size(), xml.shapes.size()), true);
-				std::vector<std::string> missing;
+				Info(a_node, "SMP bones", std::format("{} bones ({} moving), {} collision shapes", xml.bones.size(), xml.moving.size(), xml.shapes.size()), true);
+				std::vector<std::string> missingMoving, missingFixed, typos;
 				for (auto& bn : xml.bones) {
-					if (!s.HasNode(bn) && !a_nif->HasNode(bn)) {
-						missing.push_back(bn);
+					if (s.HasNode(bn) || a_nif->HasNode(bn)) {
+						continue;
+					}
+					(xml.moving.contains(Lower(bn)) ? missingMoving : missingFixed).push_back(bn);
+					for (auto& fix : SwappedSide(bn)) {
+						if (s.HasNode(fix) || a_nif->HasNode(fix)) {
+							typos.push_back("'" + bn + "' is probably a typo for '" + fix + "'");
+							break;
+						}
 					}
 				}
-				if (!missing.empty() && !s.nodes.empty()) {
+				auto firstFive = [](const std::vector<std::string>& v) {
+					return Join(std::vector<std::string>(v.begin(), v.begin() + std::min<std::size_t>(v.size(), 5))) + (v.size() > 5 ? ", ..." : "");
+				};
+				if (!s.nodes.empty() && !missingMoving.empty()) {
 					Add(a_node, "P3", Sev::Warn,
-						std::format("The physics xml drives {} bone(s) this character does not have ({}). Those parts get no physics.", missing.size(),
-							Join(std::vector<std::string>(missing.begin(), missing.begin() + std::min<std::size_t>(missing.size(), 5)))),
+						std::format("The physics xml moves {} bone(s) this character does not have ({}). Those parts get no physics.", missingMoving.size(), firstFive(missingMoving)),
 						"Usually a skeleton or body that does not match the physics file.");
+				}
+				if (!s.nodes.empty() && !missingFixed.empty()) {
+					Add(a_node, "P3", Sev::Info,
+						std::format("The physics xml names {} fixed (not moving) bone(s) this character does not have ({}). Collision on those bones does nothing; the rest of the physics works.",
+							missingFixed.size(), firstFive(missingFixed)));
+				}
+				for (auto& t : typos) {
+					Add(a_node, "P3", Sev::Warn, "Bone name in the physics xml: " + t + ".", "Tell the mod author, or fix the name in the xml.");
 				}
 				std::vector<std::string> noShape;
 				for (auto& sh : xml.shapes) {
@@ -608,20 +715,19 @@ namespace NSIM
 					}
 				}
 				if (!noShape.empty()) {
-					Add(a_node, "P3", Sev::Warn, std::format("The physics xml expects shape(s) the mesh does not have ({}) - collision for that part does nothing.", Join(noShape)),
-						"The xml belongs to another version of this mesh.");
+					Add(a_node, "P3", Sev::Info, std::format("The physics xml names shape(s) the mesh does not have ({}) - their collision does nothing. Normal when one xml serves several versions of a mesh.", Join(noShape)));
 				}
 				if (s.cbpcLoaded) {
 					const auto& cb = Cbpc();
 					std::vector<std::string> both;
 					for (auto& bn : xml.bones) {
-						if (cb.bounceNodes.contains(Lower(bn))) {
+						if (xml.moving.contains(Lower(bn)) && cb.bounceNodes.contains(Lower(bn))) {
 							both.push_back(bn);
 						}
 					}
 					if (!both.empty()) {
-						Add(a_node, "P2", Sev::Warn,
-							std::format("{} bone(s) are moved by SMP and by CBPC at the same time ({}). They can jitter, fly away or ignore one of the two.", both.size(),
+						Add(a_node, "P2", Sev::Info,
+							std::format("{} bone(s) are moved by SMP and listed in CBPC ({}). If they jitter or fly away, the two fight over them.", both.size(),
 								Join(std::vector<std::string>(both.begin(), both.begin() + std::min<std::size_t>(both.size(), 5)))),
 							"Turn the CBPC part for these bones off (or use NBCPP to give this NPC an SMP-only preset).");
 					}
@@ -642,9 +748,8 @@ namespace NSIM
 					RecLine(n, "Armor addon", p.rec.arma);
 					Info(n, "Slots", "item: " + SlotList(p.rec.armoSlots) + "  |  addon: " + SlotList(p.rec.armaSlots), true);
 					if ((p.rec.armaSlots & ~p.rec.armoSlots) != 0 && p.rec.armoSlots != 0) {
-						Add(n, "A1", Sev::Warn,
-							std::format("The armor addon uses slot(s) {} that its item does not claim. Another item on those slots can make parts vanish or clip.", SlotList(p.rec.armaSlots & ~p.rec.armoSlots)),
-							"A patch should give item and addon the same slots.");
+						Add(n, "A1", Sev::Info,
+							std::format("The armor addon uses slot(s) {} that its item does not claim. Only matters if another worn item uses those slots (parts can vanish or clip).", SlotList(p.rec.armaSlots & ~p.rec.armoSlots)));
 					}
 				}
 				if (p.rec.skinTexture.Valid()) {
@@ -654,7 +759,14 @@ namespace NSIM
 					Info(n, "Texture swap", shape + " -> " + diffuse, true);
 				}
 				const auto meshOrigin = Org(WithRoot(p.rec.model, "meshes"));
-				auto nif = Mesh(n, p.rec.model, p.shapes, seeMissing);
+				std::set<std::string> runtimeDiffuse;
+				if (!Trim(p.rec.skinTextures[0]).empty()) {
+					runtimeDiffuse.insert(NormPath(WithRoot(p.rec.skinTextures[0], "textures")));
+				}
+				for (auto& [shape, diffuse] : p.rec.swaps) {
+					runtimeDiffuse.insert(NormPath(WithRoot(diffuse, "textures")));
+				}
+				auto nif = Mesh(n, p.rec.model, p.shapes, seeMissing, true, p.rec.weightSlider, runtimeDiffuse);
 				Smp(n, nif, SourceKey(meshOrigin));
 				// shapes
 				for (auto& sh : p.shapes) {
@@ -815,10 +927,14 @@ namespace NSIM
 					// F3: FaceGen built with another head mesh
 					if (fgNif && fgNif->error.empty() && nif && nif->error.empty()) {
 						auto fs = fgNif->FindShape(hp.rec.editorId);
-						if (fs && !nif->shapes.empty() && fs->vertices > 0 && nif->shapes.front().vertices > 0 && fs->vertices != nif->shapes.front().vertices) {
+						int headVerts = 0;  // the head mesh itself is its biggest shape
+						for (auto& sh : nif->shapes) {
+							headVerts = std::max(headVerts, sh.vertices);
+						}
+						if (fs && fs->vertices > 0 && headVerts > 0 && fs->vertices != headVerts) {
 							Add(pn, "F3", Sev::Error,
 								std::format("The FaceGen head has {} vertices but the current head mesh has {}: the FaceGen was made with a different head (for example vanilla vs High Poly Head). Expect a gap at the neck, a broken or dark face.",
-									fs->vertices, nif->shapes.front().vertices),
+									fs->vertices, headVerts),
 								"Use FaceGen files made for your head mesh (the NPC overhaul's version for your head mod), or regenerate them in the Creation Kit.");
 						}
 					}
@@ -840,7 +956,8 @@ namespace NSIM
 				for (auto& t : hp.tris) {
 					const auto o = c.FileLine(pn, "Morph (.tri)", WithRoot(t, "meshes"), true);
 					if (!o.exists) {
-						c.Missing(pn, o, "F5", Sev::Warn, "A morph file (.tri) of this head part", "Expressions, talking or RaceMenu sliders do not move this part (or it does not fit the face).");
+						c.Missing(pn, o, "F5", hp.type == 1 ? Sev::Warn : Sev::Info, "A morph file (.tri) of this head part",
+							hp.type == 1 ? "Expressions, talking or RaceMenu sliders do not move the face." : "This part does not follow expressions / RaceMenu sliders (often unnoticeable).");
 					}
 				}
 				if (hp.color.Valid()) {
@@ -888,7 +1005,8 @@ namespace NSIM
 				if (!Trim(t.texture).empty()) {
 					const auto o = c.Org(WithRoot(t.texture, "textures"));
 					if (!o.exists) {
-						c.Missing(col, o, "T1", Sev::Warn, std::format("The makeup / tint mask '{}'", t.kind), "That makeup layer is missing in RaceMenu and on NPCs built at runtime.");
+						c.Missing(col, o, "T1", s.isPlayer ? Sev::Warn : Sev::Info, std::format("The makeup / tint mask '{}'", t.kind),
+							s.isPlayer ? "That makeup layer does not show." : "Only matters if this face is built at runtime (the FaceGen tint normally holds the makeup).");
 					}
 				}
 			}
@@ -954,7 +1072,7 @@ namespace NSIM
 			a_bodyFamily = family.contains(32) ? family[32] : "";
 			// S2: hands / feet family vs body
 			for (int slot : { 33, 37 }) {
-				if (family.contains(32) && family.contains(slot) && family[slot] != family[32] && family[slot] != "vanilla") {
+				if (family.contains(32) && family.contains(slot) && BodyGroup(family[slot]) != BodyGroup(family[32])) {
 					Add(n, "S2", Sev::Warn,
 						std::format("The body is {} but the {} are {}. Expect a gap or a visible seam at the {}.", family[32], slot == 33 ? "hands" : "feet", family[slot], slot == 33 ? "wrists" : "ankles"),
 						"Build body, hands and feet for the same body type (BodySlide), or install matching hands/feet.");
@@ -963,8 +1081,8 @@ namespace NSIM
 			// S1: texture seams
 			auto seam = [&](int a_slot, const char* a_part, const char* a_where, std::map<int, std::string>& a_src, const char* a_kind) {
 				if (a_src.contains(32) && a_src.contains(a_slot) && a_src[32] != a_src[a_slot]) {
-					Add(n, "S1", Sev::Warn,
-						std::format("The body {} comes from '{}' but the {} {} from '{}': a colour or detail seam at the {} is likely.", a_kind, a_src[32], a_part, a_kind, a_src[a_slot], a_where),
+					Add(n, "S1", Sev::Info,
+						std::format("The body {} comes from '{}' but the {} {} from '{}'. If you see a colour or detail seam at the {}, this is the cause.", a_kind, a_src[32], a_part, a_kind, a_src[a_slot], a_where),
 						"Let one skin texture mod win body, hands and feet.");
 				}
 			};
@@ -1074,8 +1192,8 @@ namespace NSIM
 						if (!fam.empty()) {
 							Ctx::Info(pn, "Made for body (guess)", fam);
 						}
-						if (!fam.empty() && fam != a_bodyFamily && fam != "vanilla") {
-							Add(pn, "A3", Sev::Warn, std::format("This outfit looks made for {} but the body is {}: expect clipping (skin poking through) or gaps.", fam, a_bodyFamily),
+						if (!fam.empty() && BodyGroup(fam) != BodyGroup(a_bodyFamily)) {
+							Add(pn, "A3", Sev::Info, std::format("This outfit looks made for {} but the body is {} (a guess from names). If skin pokes through or there are gaps, this is why.", fam, a_bodyFamily),
 								"Build the outfit in BodySlide for your body, or use the version for your body type.");
 						}
 					}
@@ -1141,7 +1259,7 @@ namespace NSIM
 			if (cb.found) {
 				Ctx::Info(n, "CBPC config files", Join(cb.files), true);
 				if (!s.cbpcLoaded) {
-					Add(n, "P4", Sev::Error, "CBPC config files are installed but CBPC (cbp.dll) is not loaded - no bounce physics and no collision.", "Install / enable CBPC for your game version.");
+					Add(n, "P4", Sev::Info, "CBPC config files are installed but CBPC is not loaded. Fine if you use SMP only (many bodies ship CBPC configs); otherwise install CBPC for your game version.");
 				} else {
 					std::vector<std::string> moved, missing;
 					for (auto& node : cb.bounceNodes) {
@@ -1220,11 +1338,16 @@ namespace NSIM
 					}
 					auto lv = version(lf);
 					Ctx::Info(n, "Lost: " + loser, lv ? std::format("XPMSSE {:g}", *lv) : "no XPMSSE mark", true);
-					if (lv && (!winV || *lv > *winV + 0.001f)) {
+					if (lv && winV && *lv > *winV + 0.001f) {
 						Add(n, "K2", Sev::Warn,
-							std::format("The skeleton that wins ('{}', {}) is older than / not the XPMSSE skeleton in '{}' ({:g}). Physics bones and animations can break.", o.mod.empty() ? o.Short() : o.mod,
-								winV ? std::format("XPMSSE {:g}", *winV) : "no XPMSSE", loser, *lv),
+							std::format("The skeleton that wins ('{}', XPMSSE {:g}) is older than the one in '{}' (XPMSSE {:g}). Physics bones and animations can break.", o.mod.empty() ? o.Short() : o.mod, *winV, loser, *lv),
 							"Let XPMSSE (or its newest patch) win the skeleton files, unless the winning mod is a newer patch on purpose.");
+						break;
+					}
+					if (lv && !winV) {
+						Add(n, "K2", Sev::Info,
+							std::format("The skeleton that wins ('{}') has no XPMSSE version mark, the one in '{}' has (XPMSSE {:g}). Fine for a skeleton patch built on XPMSSE; if physics bones are missing, let XPMSSE win.",
+								o.mod.empty() ? o.Short() : o.mod, loser, *lv));
 						break;
 					}
 				}
@@ -1256,21 +1379,73 @@ namespace NSIM
 			return false;
 		}
 
-		// "0x1a696" / "1A696" / "0001A696" as a separate token
-		bool HasHexId(const std::string& a_lowerLine, std::uint32_t a_id)
+		// a hex number token ("1a696", "0x0001A696") that ends at a_end (exclusive) / starts at a_start
+		std::optional<std::uint32_t> HexBefore(const std::string& a_low, std::size_t a_end)
 		{
-			const auto hex = std::format("{:x}", a_id);
-			for (auto pos = a_lowerLine.find(hex); pos != std::string::npos; pos = a_lowerLine.find(hex, pos + 1)) {
-				std::size_t start = pos;
-				while (start > 0 && a_lowerLine[start - 1] == '0') {
-					--start;
+			std::size_t b = a_end;
+			while (b > 0 && std::isxdigit(static_cast<unsigned char>(a_low[b - 1]))) {
+				--b;
+			}
+			if (b == a_end || a_end - b > 8) {
+				return std::nullopt;
+			}
+			const auto digits = a_low.substr(b, a_end - b);
+			if (b >= 2 && a_low[b - 1] == 'x' && a_low[b - 2] == '0') {
+				b -= 2;
+			}
+			if (b > 0 && (std::isalnum(static_cast<unsigned char>(a_low[b - 1])) || a_low[b - 1] == '_')) {
+				return std::nullopt;
+			}
+			return static_cast<std::uint32_t>(std::stoul(digits, nullptr, 16));
+		}
+
+		std::optional<std::uint32_t> HexAfter(const std::string& a_low, std::size_t a_start)
+		{
+			std::size_t b = a_start;
+			while (b < a_low.size() && a_low[b] == ' ') {
+				++b;
+			}
+			if (b + 1 < a_low.size() && a_low[b] == '0' && a_low[b + 1] == 'x') {
+				b += 2;
+			}
+			std::size_t e = b;
+			while (e < a_low.size() && std::isxdigit(static_cast<unsigned char>(a_low[e]))) {
+				++e;
+			}
+			if (e == b || e - b > 8 || (e < a_low.size() && (std::isalnum(static_cast<unsigned char>(a_low[e])) || a_low[e] == '_'))) {
+				return std::nullopt;
+			}
+			return static_cast<std::uint32_t>(std::stoul(a_low.substr(b, e - b), nullptr, 16));
+		}
+
+		// a form written the way SPID / KID / BOS / SkyPatcher write it: "0x1A696~Skyrim.esm", "Skyrim.esm|1A696", "Skyrim.esm|0x1A696"
+		bool HasFormRef(const std::string& a_low, std::uint32_t a_localId, const std::string& a_lowPlugin)
+		{
+			if (a_lowPlugin.empty()) {
+				return false;
+			}
+			for (auto pos = a_low.find(a_lowPlugin); pos != std::string::npos; pos = a_low.find(a_lowPlugin, pos + 1)) {
+				std::size_t before = pos;
+				while (before > 0 && a_low[before - 1] == ' ') {
+					--before;
 				}
-				const bool before = start == 0 || !std::isalnum(static_cast<unsigned char>(a_lowerLine[start - 1])) ||
-				                    (a_lowerLine[start - 1] == 'x' && start >= 2 && a_lowerLine[start - 2] == '0');
-				const auto end = pos + hex.size();
-				const bool after = end >= a_lowerLine.size() || !std::isalnum(static_cast<unsigned char>(a_lowerLine[end]));
-				if (before && after) {
-					return true;
+				if (before > 0 && a_low[before - 1] == '~') {
+					std::size_t e = before - 1;
+					while (e > 0 && a_low[e - 1] == ' ') {
+						--e;
+					}
+					if (auto id = HexBefore(a_low, e); id && (*id & 0xFFFFFF) == a_localId) {
+						return true;
+					}
+				}
+				std::size_t after = pos + a_lowPlugin.size();
+				while (after < a_low.size() && a_low[after] == ' ') {
+					++after;
+				}
+				if (after < a_low.size() && a_low[after] == '|') {
+					if (auto id = HexAfter(a_low, after + 1); id && (*id & 0xFFFFFF) == a_localId) {
+						return true;
+					}
 				}
 			}
 			return false;
@@ -1300,9 +1475,11 @@ namespace NSIM
 					return;
 				}
 				Term t;
-				t.word = Lower(r.editorId);
-				if (t.word.empty() && a_direct && r.label.size() >= 4) {
-					t.word = Lower(r.label);  // no editor id in game (without po3's Tweaks): try the name
+				if (!(a_direct && s.isPlayer)) {  // the player's editor id / name ("Player", "Prisoner") is in many unrelated lines
+					t.word = Lower(r.editorId);
+					if (t.word.empty() && a_direct && s.unique && r.label.size() >= 4) {
+						t.word = Lower(r.label);  // no editor id in game (without po3's Tweaks): a unique NPC's name
+					}
 				}
 				t.id = LocalId(r.formId);
 				t.plugin = Lower(r.Origin());
@@ -1318,8 +1495,8 @@ namespace NSIM
 			addRec(s.race, "its race", false);
 
 			std::vector<std::string> candidates;
-			for (const char* suffix : { "_distr.ini", "_kid.ini", "_swap.ini" }) {
-				for (auto& f : c.f.ListLoose("", "", suffix)) {
+			for (auto& f : c.f.ListLoose("", "", ".ini")) {  // one listing of the Data root for all three kinds
+				if (IEndsWith(f, "_distr.ini") || IEndsWith(f, "_kid.ini") || IEndsWith(f, "_swap.ini")) {
 					candidates.push_back(f);
 				}
 			}
@@ -1349,7 +1526,7 @@ namespace NSIM
 					const auto low = Lower(trimmed);
 					for (auto& t : terms) {
 						const bool byWord = HasWord(low, t.word);
-						const bool byId = !t.plugin.empty() && low.find(t.plugin) != std::string::npos && HasHexId(low, t.id);
+						const bool byId = HasFormRef(low, t.id, t.plugin);
 						if (byWord || byId) {
 							if (trimmed.size() > 160) {
 								trimmed = trimmed.substr(0, 157) + "...";
@@ -1521,8 +1698,29 @@ namespace NSIM
 			for (auto& note : a_snap.notes) {
 				r.root.lines.push_back({ "Note", note, true, Sev::Ok });
 			}
+			std::vector<Finding> gathered;
 			for (auto& child : r.root.children) {
-				Gather(child, {}, r.all);
+				Gather(child, {}, gathered);
+			}
+			// the same finding in several places (one texture used by many shapes ...) is listed once
+			std::map<std::string, std::size_t> seen;
+			std::vector<int> more;
+			for (auto& f : gathered) {
+				const auto key = f.rule + "|" + f.text;
+				if (auto it = seen.find(key); it != seen.end()) {
+					auto& kept = r.all[it->second];
+					kept.sev = std::max(kept.sev, f.sev);
+					++more[it->second];
+					continue;
+				}
+				seen.emplace(key, r.all.size());
+				r.all.push_back(f);
+				more.push_back(0);
+			}
+			for (std::size_t i = 0; i < r.all.size(); ++i) {
+				if (more[i] > 0) {
+					r.all[i].where += std::format(" (+{} more place{})", more[i], more[i] > 1 ? "s" : "");
+				}
 			}
 			std::stable_sort(r.all.begin(), r.all.end(), [](const Finding& a, const Finding& b) { return a.sev > b.sev; });
 			for (auto& f : r.all) {

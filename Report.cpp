@@ -108,7 +108,7 @@ namespace NSIM::Report
 		if (!a_result.ok) {
 			return out;
 		}
-		out += "\n==== Problems (worst first) ====\n";
+		out += "\n==== Findings (worst first) ====\n";
 		if (a_result.all.empty()) {
 			out += "  none\n";
 		}

@@ -49,6 +49,8 @@ namespace NSIM
 	void Notify(Note a_kind, const std::string& a_text, bool a_hasProblems = true);
 
 	bool IsDllLoaded(const wchar_t* a_name);
+	// Any loaded DLL from Data\SKSE\Plugins whose lower-case file name matches (for renamed / alternative builds).
+	bool SksePluginLoaded(const std::function<bool(const std::string&)>& a_match);
 
 	// Opens Windows Explorer with the file selected (or the folder when the file does not exist). The game stays open.
 	bool OpenInExplorer(const std::string& a_utf8Path);

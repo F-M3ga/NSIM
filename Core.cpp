@@ -1,6 +1,7 @@
 #include "Core.h"
 #include "Settings.h"
 
+#include <psapi.h>
 #include <shellapi.h>
 
 namespace NSIM
@@ -229,6 +230,32 @@ namespace NSIM
 	bool IsDllLoaded(const wchar_t* a_name)
 	{
 		return ::GetModuleHandleW(a_name) != nullptr;
+	}
+
+	bool SksePluginLoaded(const std::function<bool(const std::string&)>& a_match)
+	{
+		HMODULE mods[1024];
+		DWORD needed = 0;
+		if (!::K32EnumProcessModules(::GetCurrentProcess(), mods, sizeof(mods), &needed)) {
+			return false;
+		}
+		const auto count = std::min<std::size_t>(needed / sizeof(HMODULE), std::size(mods));
+		for (std::size_t i = 0; i < count; ++i) {
+			wchar_t buf[1024]{};
+			const auto n = ::GetModuleFileNameW(mods[i], buf, 1024);
+			if (n == 0) {
+				continue;
+			}
+			const std::filesystem::path p(std::wstring(buf, n));
+			const auto full = Lower(Str(p));
+			if (full.find("skse\\plugins\\") == std::string::npos && full.find("skse/plugins/") == std::string::npos) {
+				continue;
+			}
+			if (a_match(Lower(Str(p.filename())))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	bool OpenInExplorer(const std::string& a_utf8Path)

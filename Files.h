@@ -92,6 +92,7 @@ namespace NSIM
 		std::vector<std::string> _archErrors;
 		std::unordered_map<std::string, Origin> _cache;
 		std::unordered_map<std::string, std::string> _archiveMod;
-		std::unordered_map<std::string, bool> _dirs;  // archive file name (lower) -> mod
+		std::unordered_map<std::string, bool> _dirs;  // folder (disk path) -> exists
+		std::unordered_map<std::string, std::vector<std::string>> _lists;  // ListLoose results until ClearCache
 	};
 }

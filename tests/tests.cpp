@@ -206,6 +206,39 @@ int main(int argc, char** argv)
 			<per-triangle-shape name="BaseShape"></per-triangle-shape><per-vertex-shape name="Body"/></system>)");
 		CHECK(x.error.empty() && x.bones.size() == 2 && x.shapes.size() == 2);
 		CHECK(!Phys::ReadSmpXml("<foo/>").error.empty());
+		// moving bones: mass > 0 from the bone, its template or the current <bone-default>
+		auto m = Phys::ReadSmpXml(R"(<system>
+			<bone-default><mass>0</mass></bone-default>
+			<bone name="NPC Spine2 [Spn2]"/>
+			<bone-default name="soft"><mass>2.5</mass></bone-default>
+			<bone name="Skirt01" template="soft"/>
+			<bone name="Skirt02"><mass>1</mass></bone>
+			<bone-default><mass>3</mass></bone-default>
+			<bone name="Hair01"></bone>
+			<bone name="Anchor"><mass>0</mass></bone>
+			</system>)");
+		CHECK(m.bones.size() == 5 && m.moving.size() == 3);
+		CHECK(m.moving.contains("skirt01") && m.moving.contains("skirt02") && m.moving.contains("hair01"));
+		CHECK(!m.moving.contains("npc spine2 [spn2]") && !m.moving.contains("anchor"));
+		// UTF-16 LE with BOM, and UTF-8 with BOM
+		const std::string plain = "<system><bone name=\"A\"><mass>1</mass></bone></system>";
+		Bytes u16{ 0xFF, 0xFE };
+		for (char ch : plain) {
+			u16.push_back(static_cast<std::uint8_t>(ch));
+			u16.push_back(0);
+		}
+		auto w = Phys::ReadSmpXml(Phys::TextFromBytes(u16));
+		CHECK(w.error.empty() && w.bones.size() == 1 && w.moving.contains("a"));
+		Bytes u8{ 0xEF, 0xBB, 0xBF };
+		u8.insert(u8.end(), plain.begin(), plain.end());
+		CHECK(Phys::TextFromBytes(u8) == plain);
+		// FSMP renames outfit bones on the skeleton: still the same bone
+		Snapshot ns;
+		ns.AddNode("hdtSSEPhysics_AutoRename_Armor_00000805 Skirt01");
+		ns.AddNode("NPC L Breast");
+		CHECK(ns.HasNode("skirt01") && ns.HasNode("Skirt01") && ns.HasNode("npc l breast") && !ns.HasNode("Skirt02"));
+		// body groups
+		CHECK(BodyGroup("3BA") == BodyGroup("CBBE") && BodyGroup("BHUNP") == BodyGroup("UNP") && BodyGroup("UNP") != BodyGroup("CBBE"));
 		std::map<std::string, std::string> files{
 			{ "skse\\plugins\\cbpcmasterconfig.txt", "[ConfigMap]\nNPC L Breast=Breast\nNPC R Breast = Breast # c\n[Other]\nx=y\n" },
 			{ "skse\\plugins\\cbpcollisionconfig.txt", "[AffectedNodes]\nNPC L Breast\n[ColliderNodes]\nNPC L Hand [LHnd]\n" },
@@ -309,6 +342,8 @@ int main(int argc, char** argv)
 	WriteText(mods / "NPC Overhaul/other_distr.ini", "Spell = 0x123~Skyrim.esm|0x1A696~Skyrim.esm\n");
 	WriteText(mods / "Body Mod/skse/plugins/skypatcher/race/body/x.ini", "filterByRaces=Skyrim.esm|NordRace:skin=...\n");
 	WriteText(mods / "Body Mod/skse/plugins/skee64.ini", "[x]\n");
+	// a bare number without its plugin, and the id with another plugin: must NOT count as naming this NPC
+	WriteText(mods / "Patch/loose_distr.ini", "Spell = 0x1A696\nSpell = 0x1A696~Dawnguard.esm\nKeyword = Skyrim.esm|11A696\n");
 	WriteText(root / "profile/plugins.txt", "*patch.esp\n");
 	// archive in a mod
 	MakeBsa(mods / "Skin Mod/skin mod.bsa", { { "textures\\eyes\\eye.dds", MakeDds(512, 512, 10, "DXT1") } }, true);
@@ -382,6 +417,7 @@ int main(int argc, char** argv)
 		p.rec.armoSlots = 1u << (slot - 30);
 		p.rec.armaSlots = 1u << (slot - 30);
 		p.rec.model = model;
+		p.rec.weightSlider = true;
 		LiveShape ls;
 		ls.name = "cylinder_1";
 		ls.type = "BSDynamicTriShape";
@@ -429,12 +465,21 @@ int main(int argc, char** argv)
 	CHECK(HasRule(r, "M1"));              // legacy mesh
 	CHECK(HasRule(r, "M0", Sev::Error));  // hair mesh missing
 	CHECK(HasRule(r, "F5"));              // tri missing
-	CHECK(HasRule(r, "W1", Sev::Error));  // hands _0 missing
+	CHECK(HasRule(r, "W1", Sev::Warn) && !HasRule(r, "W1", Sev::Error));  // hands _0 missing (weight slider on)
 	CHECK(HasRule(r, "W2", Sev::Error));  // feet shapes differ
 	CHECK(HasRule(r, "T1", Sev::Error));  // gray.dds missing
 	CHECK(text.find("Disabled Textures") != std::string::npos);  // M1 hint
 	CHECK(HasRule(r, "K1", Sev::Error));  // bones missing
-	CHECK(HasRule(r, "S1", Sev::Warn));   // hands diffuse missing -> no S1? (gray missing) ; feet same -> no
+	CHECK(HasRule(r, "S1") && !HasRule(r, "S1", Sev::Warn));  // feet diffuse from another mod: only a hint
+	// every finding is listed once in the summary
+	{
+		std::set<std::string> keys;
+		bool dup = false;
+		for (auto& f : r.all) {
+			dup |= !keys.insert(f.rule + "|" + f.text).second;
+		}
+		CHECK(!dup);
+	}
 	CHECK(text.find("Old Skeleton") != std::string::npos);
 	CHECK(Report::FileStem(r) == "Test_NPC_0001A697");
 	// asset list: every referenced file with its real location
@@ -470,6 +515,11 @@ int main(int argc, char** argv)
 		}
 		CHECK(distr && distr->kind == "INI / config" && distr->origin.mod == "Patch" && distr->origin.loserDisk.size() == 1);
 		CHECK(other);  // id + plugin match
+		bool looseNamed = false;
+		for (auto& a : r.assets) {
+			looseNamed |= a.path == "loose_distr.ini";
+		}
+		CHECK(!looseNamed);
 		CHECK(sky && sky->usedBy.size() == 1 && sky->usedBy[0] == "names its race");
 		CHECK(bsa && bsa->kind == "Archive (BSA)" && bsa->origin.mod == "Skin Mod");
 		CHECK(skee && skee->origin.exists);
@@ -480,6 +530,29 @@ int main(int argc, char** argv)
 		CHECK(text.find("==== All files and assets") != std::string::npos);
 	}
 	CHECK(r.errors > 0);
+
+	// weight slider off: the game uses only the named mesh -> no _0/_1 checks
+	{
+		auto s2 = s;
+		for (auto& p : s2.pieces) {
+			p.rec.weightSlider = false;
+		}
+		auto r2 = Analyze(s2, files, opt);
+		CHECK(r2.ok && !HasRule(r2, "W1") && !HasRule(r2, "W2"));
+	}
+	// a piece that is not on the character right now is not judged for bones
+	{
+		auto s3 = s;
+		for (auto& p : s3.pieces) {
+			p.shapes.clear();
+		}
+		auto r3 = Analyze(s3, files, opt);
+		bool bodyK1 = false;
+		for (auto& f : r3.all) {
+			bodyK1 |= f.rule == "K1" && f.sev == Sev::Error;
+		}
+		CHECK(r3.ok && !bodyK1);
+	}
 
 	// a clean actor: no errors
 	Snapshot clean;

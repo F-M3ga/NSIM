@@ -84,6 +84,8 @@ namespace NSIM
 
 	// Body family guess from shape names / bones / path: "3BA", "CBBE", "BHUNP", "UNP", "HIMBO", "SOS", "TNG", "vanilla" or "".
 	std::string BodyFamily(const std::string& a_path, const std::vector<std::string>& a_shapeNames, const std::vector<std::string>& a_bones);
+	// families whose meshes fit each other share a group ("3BA" -> "CBBE", "BHUNP" -> "UNP")
+	std::string BodyGroup(const std::string& a_family);
 	// Head family guess: "High Poly Head", "vanilla" or "".
 	std::string HeadFamily(const std::string& a_path);
 }

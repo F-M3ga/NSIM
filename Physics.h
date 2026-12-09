@@ -8,10 +8,13 @@ namespace NSIM::Phys
 	struct SmpXml
 	{
 		std::string error;
-		std::vector<std::string> bones;   // <bone name="...">
+		std::vector<std::string> bones;   // <bone name="..."> (all)
+		std::set<std::string> moving;     // lower case: bones with mass > 0 (the ones physics really moves)
 		std::vector<std::string> shapes;  // <per-vertex-shape name> / <per-triangle-shape name> (mesh shapes it needs)
 	};
 	SmpXml ReadSmpXml(const std::string& a_text);
+	// File bytes as text: handles UTF-16 (some SMP xml files are saved that way) and a UTF-8 BOM.
+	std::string TextFromBytes(const Bytes& a_bytes);
 
 	struct Cbpc
 	{

@@ -59,25 +59,26 @@ Reports (problems, the tree and the full file list with disk paths) go to `Docum
 | F3 | Neck gap, broken face | FaceGen made with another head mesh (vertex count) |
 | F5 | No expressions / sliders | head part .tri missing |
 | H1 | Eyes / brows float | High Poly Head with vanilla eyes or brows |
-| T1 | **Purple** | texture missing (+ which switched-off mod has it) |
-| T2 | Blotchy / wrongly lit skin | normal map type (_msn / _n) does not fit the shader |
+| T1 | **Purple** | diffuse missing = problem, normal map missing = warning, other slots = note (+ which switched-off mod has it) |
+| T2 | Blotchy / wrongly lit skin | normal map name (_msn / _n) does not fit the shader (name based, so a warning) |
 | T3 | Details do not line up | diffuse and normal from different mods / UV shape |
-| T5 | Shimmer, VRAM | texture without mipmaps |
-| S1 | Seam at wrists / ankles | body, hands, feet textures from different mods |
-| S2 | Gap at wrists / ankles | hands / feet made for another body type |
-| W1 | Stretched / invisible at some weights | _0 or _1 missing, or from different mods |
+| T5 | Shimmer at a distance | texture without mipmaps (once per file) |
+| S1 | Seam at wrists / ankles | body, hands, feet textures from different mods (note) |
+| S2 | Gap at wrists / ankles | hands / feet made for another body type (3BA counts as CBBE, BHUNP as UNP) |
+| W1 | Wrong at some weights | _0 or _1 missing while the addon has the weight slider on |
 | W2 | Mesh explodes between weights | _0 and _1 shapes / vertex counts differ |
 | M0 / M1 | Invisible part | mesh missing / unreadable / old LE mesh |
-| K1 | Parts stretch to the floor, dead physics | bones the mesh needs are not in the skeleton |
-| K2 | Broken physics / animations | XPMSSE lost to an older skeleton |
+| K1 | Parts stretch to the floor, dead physics | bones a worn mesh needs are not on the character (FSMP renamed bones count) |
+| K2 | Broken physics / animations | XPMSSE lost to an older XPMSSE skeleton |
 | B1 | Body sliders do nothing | morphs set (OBody, BodyGen, RaceMenu) but body built without morphs |
 | A0-A3 | Missing / clipping outfit | outfit given at runtime, slot mismatch, no addon for this race, outfit for another body |
-| P1-P4 | No physics, jitter | SMP xml missing / other mod, CBPC + SMP on the same bone, bones missing, DLL not loaded |
+| P1-P4 | No physics, jitter | SMP xml missing / other mod, CBPC + SMP on the same moving bone, moving bones missing (+ L/R typo hint), DLL not loaded |
 | O1 | Purple tattoo / makeup | RaceMenu overlay texture missing |
-| D1 | Different outfit / items than in xEdit | a SPID / KID / SWAP / SkyPatcher ini names this character (file, line) |
+| D1 | Different outfit / items than in xEdit | a SPID / KID / SWAP / SkyPatcher ini names this character by editor id or `0xID~Plugin` / `Plugin\|ID` (file, line) |
 | N1 | Changed at runtime | loaded mesh / texture differs from the file |
 
-Body family (3BA, CBBE, BHUNP, ...) and head type are guesses from names and bones, so S2 / A3 / H1 are hints.
+Body family (3BA, CBBE, BHUNP, ...) and head type are guesses from names and bones, so A3 / H1 are notes.
+The summary lists each finding once ("+N more places" when it repeats). Notes ([i]) are things worth knowing, not errors.
 
 ## How "where from" works
 

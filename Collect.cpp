@@ -132,6 +132,18 @@ namespace NSIM::Collect
 			}
 		}
 
+		// the game also accepts addons made for the race's "armor race" (RNAM), as custom races use it
+		bool ValidForRace(RE::TESObjectARMA* a_arma, RE::TESRace* a_race)
+		{
+			if (!a_arma || !a_race) {
+				return true;
+			}
+			if (a_arma->IsValidRace(a_race)) {
+				return true;
+			}
+			return a_race->armorParentRace && a_race->armorParentRace != a_race && a_arma->IsValidRace(a_race->armorParentRace);
+		}
+
 		ArmaRec ArmaOf(RE::TESObjectARMO* a_armo, RE::TESObjectARMA* a_arma, RE::TESRace* a_race, bool a_female)
 		{
 			ArmaRec r;
@@ -143,12 +155,15 @@ namespace NSIM::Collect
 			}
 			r.arma = MakeRec(a_arma);
 			r.armaSlots = Mask(a_arma);
-			auto& model = a_arma->bipedModels[sex];
-			r.model = S(model.GetModel());
+			auto usedSex = sex;
+			r.model = S(a_arma->bipedModels[sex].GetModel());
 			if (r.model.empty()) {  // no model for this sex: the game uses the other one
-				r.model = S(a_arma->bipedModels[a_female ? RE::SEXES::kMale : RE::SEXES::kFemale].GetModel());
+				usedSex = a_female ? RE::SEXES::kMale : RE::SEXES::kFemale;
+				r.model = S(a_arma->bipedModels[usedSex].GetModel());
 			}
-			r.raceOk = a_race ? a_arma->IsValidRace(a_race) : true;
+			auto& model = a_arma->bipedModels[usedSex];
+			r.weightSlider = (a_arma->data.modelRange[usedSex] & 0x02) != 0;  // xEdit: "Weight slider - Male/Female", 0x02 = Enabled
+			r.raceOk = ValidForRace(a_arma, a_race);
 			if (auto txst = a_arma->skinTextures[sex]) {
 				r.skinTexture = MakeRec(txst);
 				r.skinTextures = TexturesOf(txst);
@@ -263,6 +278,7 @@ namespace NSIM::Collect
 		s.weight = base->weight;
 		s.height = base->height;
 		s.base = MakeRec(record);
+		s.unique = record->IsUnique();
 		s.faceNpc = MakeRec(face);
 		s.race = MakeRec(race);
 		if (s.race.editorId.empty()) {
@@ -343,7 +359,7 @@ namespace NSIM::Collect
 		auto root = a_actor->Get3D(false);
 		Walk(root, [&](RE::NiAVObject* o) {
 			if (o->name.c_str() && *o->name.c_str()) {
-				s.nodes.insert(Lower(o->name.c_str()));
+				s.AddNode(o->name.c_str());
 			}
 		});
 		ExtraData(root, s.skeletonStrings, &s.skeletonNumbers);
@@ -352,7 +368,7 @@ namespace NSIM::Collect
 			s.faceShapes = ShapesUnder(fn);
 			Walk(fn, [&](RE::NiAVObject* o) {
 				if (o->name.c_str() && *o->name.c_str()) {
-					s.nodes.insert(Lower(o->name.c_str()));
+					s.AddNode(o->name.c_str());
 				}
 			});
 		}
@@ -440,7 +456,7 @@ namespace NSIM::Collect
 			s.wornItems.push_back(MakeRec(armo));
 			bool any = false;
 			for (auto arma : armo->armorAddons) {
-				if (arma && arma->IsValidRace(race)) {
+				if (arma && ValidForRace(arma, race)) {
 					any = true;
 					break;
 				}
@@ -457,8 +473,8 @@ namespace NSIM::Collect
 			skee->VisitMorphValues(a_actor, mc);
 			s.morphs = std::move(mc.out);
 		}
-		s.cbpcLoaded = IsDllLoaded(L"cbp.dll");
-		s.smpLoaded = IsDllLoaded(L"hdtSMP64.dll");
+		s.cbpcLoaded = IsDllLoaded(L"cbp.dll") || SksePluginLoaded([](const std::string& n) { return n.starts_with("cbp"); });
+		s.smpLoaded = IsDllLoaded(L"hdtSMP64.dll") || SksePluginLoaded([](const std::string& n) { return n.find("hdtsmp") != std::string::npos || (n.find("smp") != std::string::npos && n.find("phys") != std::string::npos); });
 		s.raceMenuLoaded = IsDllLoaded(L"skee64.dll") || IsDllLoaded(L"skeevr.dll");
 		s.ok = true;
 		return s;

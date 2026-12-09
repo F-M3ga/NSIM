@@ -105,6 +105,7 @@ namespace NSIM
 		_cache.clear();
 		_dirs.clear();
 		_archiveMod.clear();
+		_lists.clear();
 	}
 
 	bool Files::DirExists(const std::filesystem::path& a_dir)
@@ -121,14 +122,9 @@ namespace NSIM
 
 	bool Files::ModHas(const std::filesystem::path& a_dir, const std::string& a_path)
 	{
-		// skip mods that do not even have the first two folders of the path (one cached check instead of a file lookup)
-		const auto first = a_path.find('\\');
-		if (first != std::string::npos) {
-			if (!DirExists(Join(a_dir, a_path.substr(0, first)))) {
-				return false;
-			}
-			const auto second = a_path.find('\\', first + 1);
-			if (second != std::string::npos && !DirExists(Join(a_dir, a_path.substr(0, second)))) {
+		// skip mods that do not have the folders of the path (cached checks instead of a file lookup per mod)
+		for (auto sep = a_path.find('\\'); sep != std::string::npos; sep = a_path.find('\\', sep + 1)) {
+			if (!DirExists(Join(a_dir, a_path.substr(0, sep)))) {
 				return false;
 			}
 		}
@@ -398,9 +394,13 @@ namespace NSIM
 
 	std::vector<std::string> Files::ListLoose(const std::string& a_dir, const std::string& a_prefix, const std::string& a_ext, bool a_recursive, std::size_t a_max)
 	{
+		const auto cacheKey = std::format("{}|{}|{}|{}|{}", NormPath(a_dir), Lower(a_prefix), Lower(a_ext), a_recursive, a_max);
 		Config cfg;
 		{
 			std::lock_guard l(_lock);
+			if (auto it = _lists.find(cacheKey); it != _lists.end()) {
+				return it->second;
+			}
 			cfg = _cfg;
 		}
 		std::set<std::string> names;  // relative to a_dir, lower case
@@ -442,6 +442,8 @@ namespace NSIM
 		for (auto& n : names) {
 			out.push_back(NormPath(a_dir.empty() ? n : a_dir + "\\" + n));
 		}
+		std::lock_guard l(_lock);
+		_lists[cacheKey] = out;
 		return out;
 	}
 

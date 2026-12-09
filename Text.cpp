@@ -154,7 +154,19 @@ namespace NSIM
 			return p;
 		}
 		const std::string root = std::string(a_root) + "\\";
-		return p.starts_with(root) ? p : root + p;
+		if (p.starts_with(root)) {
+			return p;
+		}
+		// absolute path left in a nif / record ("c:\\...\\data\\textures\\x.dds"): the game reads it below Data
+		if (p.find(':') != std::string::npos) {
+			if (const auto d = p.rfind("\\data\\"); d != std::string::npos) {
+				return WithRoot(p.substr(d + 6), a_root);
+			}
+			if (const auto r = p.find("\\" + root); r != std::string::npos) {
+				return p.substr(r + 1);
+			}
+		}
+		return root + p;
 	}
 
 	std::string FileNameOf(const std::string& a_path)
