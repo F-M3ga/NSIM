@@ -109,7 +109,7 @@ namespace NSIM::UI
 
 		void InspectButtons(bool a_large)
 		{
-			const ImVec2 size = a_large ? ImVec2(230.0f, 34.0f) : ImVec2(0.0f, 0.0f);
+			const ImVec2 size = a_large ? ImVec2(270.0f, 34.0f) : ImVec2(0.0f, 0.0f);
 			if (Button("Inspect NPC under crosshair", size)) {
 				Inspector::Inspect(Inspector::Target::Crosshair);
 			}
@@ -492,7 +492,7 @@ namespace NSIM::UI
 				}
 				TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 18.0f);
 				TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 110.0f);
-				TableSetupColumn("File (in Data)");
+				TableSetupColumn("File (in Data)", ImGuiTableColumnFlags_WidthFixed, 380.0f);
 				TableSetupColumn("From");
 				TableSetupColumn("On disk (winning + losing copies)");
 				if (adv) {
@@ -537,7 +537,7 @@ namespace NSIM::UI
 			TextWrapped("Checks every loaded character around you at once and lists who has problems. Click a name to see the full result.");
 			const auto st = GetSettings();
 			BeginDisabled(Inspector::Scanning());
-			if (Button(Inspector::Scanning() ? "Scanning ..." : "Scan nearby characters", ImVec2(230.0f, 30.0f))) {
+			if (Button(Inspector::Scanning() ? "Scanning ..." : "Scan nearby characters", ImVec2(280.0f, 30.0f))) {
 				Inspector::ScanNearby();
 			}
 			EndDisabled();

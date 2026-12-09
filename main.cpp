@@ -39,7 +39,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	NSIM::SetupLog();
-	NSIM::Log(NSIM::Level::Info, std::format("NSIM - Npc Source Inspect Menu {} loaded", SKSE::PluginDeclaration::GetSingleton()->GetVersion().string()));
+	NSIM::Log(NSIM::Level::Info, std::format("NSIM - Npc Source Inspect Menu {} loaded", SKSE::PluginDeclaration::GetSingleton()->GetVersion().string(".")));
 	NSIM::LoadSettings();
 
 	auto messaging = SKSE::GetMessagingInterface();

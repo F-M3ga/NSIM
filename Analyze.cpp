@@ -497,7 +497,7 @@ namespace NSIM
 					for (auto& sh : nif->shapes) {
 						skinned |= sh.skinned;
 					}
-					Add(a_node, "M1", skinned ? Sev::Error : Sev::Warn,
+					Add(a_node, "M1", skinned && a_weighted ? Sev::Error : Sev::Warn,
 						std::format("'{}' is an old Skyrim (LE) mesh that was not converted for SE.{}", FileNameOf(path), skinned ? " Skinned LE meshes are invisible or crash the game." : ""),
 						"Convert it with Cathedral Assets Optimizer, or use the SE version of the mod.");
 				}
@@ -523,9 +523,13 @@ namespace NSIM
 						}
 					}
 				}
+				// bones the mesh brings itself (face rigs, SMP hair bones) are not missing
+				if (!a_weighted) {
+					std::erase_if(missingBones, [&](const std::string& b) { return nif->HasNode(b); });
+				}
 				if (!missingBones.empty() && !s.nodes.empty()) {
 					std::vector<std::string> show(missingBones.begin(), missingBones.begin() + std::min<std::size_t>(missingBones.size(), 6));
-					Add(a_node, "K1", Sev::Error,
+					Add(a_node, "K1", a_weighted ? Sev::Error : Sev::Info,
 						std::format("{} bone(s) this mesh needs are not in the character's skeleton ({}{}). Those parts stretch to the floor / centre, or their physics and collision do nothing.",
 							missingBones.size(), Join(show), missingBones.size() > show.size() ? ", ..." : ""),
 						"Install / let win XP32 Maximum Skeleton (XPMSSE) or the skeleton the mesh was made for.");

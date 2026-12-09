@@ -2,7 +2,7 @@
 includes("lib/commonlibsse-ng")
 
 set_project("NSIM")
-set_version("0.4.0")
+set_version("0.4.1")
 set_license("MIT")
 set_languages("c++23")
 
